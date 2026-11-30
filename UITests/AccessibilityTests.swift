@@ -53,6 +53,14 @@ final class AccessibilityTests: XCTestCase {
         }
     }
 
+    func testListEditing() throws {
+        let app = launch("compose")
+        let body = app.textViews["Document text"]
+        body.tap()
+        body.typeText("- [x] done\nnext\n\n9. nine\nten")
+        XCTAssertEqual(body.value as? String, "- [x] done\n- [ ] next\n9. nine\n10. ten")
+    }
+
     func testTextScaling() throws {
         let screens = [
             ("settings", ["appearance-help", "offline-heading", "offline-count", "offline-help"]),

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DocumentEditor: View {
     @AppStorage("readingPalette") private var palette: ReadingPalette = .system
+    @AppStorage("readingFontSize") private var fontSize = 18.0
     @Bindable var workspace: Workspace
     let original: OutlineDocument
     let isVisible: Bool
@@ -41,7 +42,7 @@ struct DocumentEditor: View {
                     ScrollView { editorHeader }.frame(maxHeight: 200).scrollEdgeEffectHidden()
                 } else { editorHeader }
                 if preview {
-                    ScrollView { MarkdownBody(text: text, fontSize: 18, baseURL: workspace.api?.baseURL).padding() }.scrollEdgeEffectHidden()
+                    ScrollView { MarkdownBody(text: text, fontSize: fontSize, baseURL: workspace.api?.baseURL).padding() }.scrollEdgeEffectHidden()
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
@@ -117,7 +118,7 @@ struct DocumentEditor: View {
     }
     private var editorHeader: some View {
         VStack(spacing: 0) {
-            TextField("Document title", text: $title, axis: .vertical).font(.system(.title2, design: .serif)).fixedSize(horizontal: false, vertical: true).padding().accessibilityLabel("Document title").accessibilityFocused($titleFocused)
+            TextField("Document title", text: $title, axis: .vertical).font(.system(.largeTitle, design: .serif, weight: .medium)).fixedSize(horizontal: false, vertical: true).padding().accessibilityLabel("Document title").accessibilityFocused($titleFocused)
             if original.publishedAt == nil {
                 (dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())) {
                     Picker("Collection", selection: $collection) {
@@ -177,19 +178,24 @@ struct EditRecovery: Codable, Equatable {
 struct NativeDocumentText: UIViewRepresentable {
     @AppStorage("readingPalette") private var palette: ReadingPalette = .system
     @Binding var text: String
-    let commands: EditorCommands
+    var commands: EditorCommands? = nil
+    var accessibilityName = "Document content"
+    @AppStorage("readingFontSize") private var fontSize = 18.0
+    @ScaledMetric private var scale = 1.0
+    @Environment(\.legibilityWeight) private var legibilityWeight
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
-        view.font = .preferredFont(forTextStyle: .body); view.adjustsFontForContentSizeCategory = true
+        let view = ListEditingTextView()
         view.backgroundColor = .clear; view.smartDashesType = .no; view.smartQuotesType = .no; view.smartInsertDeleteType = .no
-        view.autocorrectionType = .no; view.accessibilityLabel = "Document content"; view.delegate = context.coordinator
-        commands.view = view
+        view.autocorrectionType = .no; view.accessibilityLabel = accessibilityName; view.delegate = context.coordinator
+        commands?.view = view
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
+        let font = UIFont.systemFont(ofSize: fontSize * scale, weight: legibilityWeight == .bold ? .semibold : .regular)
+        if view.font != font { view.font = font }
         view.textColor = UIColor(palette.foreground)
         view.tintColor = UIColor(palette.accent)
-        context.coordinator.text = $text; commands.view = view
+        context.coordinator.text = $text; commands?.view = view
         if view.text != text { view.text = text }
     }
     static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
@@ -202,5 +208,50 @@ struct NativeDocumentText: UIViewRepresentable {
         var text: Binding<String>
         init(text: Binding<String>) { self.text = text }
         func textViewDidChange(_ textView: UITextView) { text.wrappedValue = textView.text }
+    }
+}
+
+private final class ListEditingTextView: UITextView {
+    override func insertText(_ input: String) {
+        guard input == "\n", markedTextRange == nil, selectedRange.length == 0 else {
+            super.insertText(input)
+            return
+        }
+        let source = text as NSString
+        let line = source.lineRange(for: selectedRange)
+        let before = source.substring(with: NSRange(location: line.location, length: selectedRange.location - line.location))
+        let marker = /^(?<indent>[ \t]*)(?:(?<bullet>[-+*])|(?<number>[0-9]{1,9})(?<delimiter>[.)]))[ \t]+(?<task>\[[ xX]\][ \t]+)?/
+        guard let match = before.prefixMatch(of: marker),
+              !Self.insideFence(source.substring(to: line.location)) else {
+            super.insertText(input)
+            return
+        }
+        if source.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines) ==
+            String(match.0).trimmingCharacters(in: .whitespaces) {
+            selectedRange = NSRange(location: line.location, length: before.utf16.count)
+            super.deleteBackward()
+            return
+        }
+        var next = String(match.indent)
+        if let number = match.number, let value = Int(number), let delimiter = match.delimiter {
+            next += String(value + 1) + delimiter
+        } else if let bullet = match.bullet {
+            next += bullet
+        }
+        super.insertText("\n" + next + (match.task == nil ? " " : " [ ] "))
+    }
+
+    private static func insideFence(_ prefix: String) -> Bool {
+        var fence: Substring?
+        for line in prefix.split(whereSeparator: \.isNewline) {
+            let content = line.drop(while: { $0 == " " || $0 == "\t" })
+            guard let first = content.first, first == "`" || first == "~" else { continue }
+            let run = content.prefix(while: { $0 == first })
+            guard run.count >= 3 else { continue }
+            if let open = fence {
+                if run.starts(with: open), content.dropFirst(run.count).allSatisfy(\.isWhitespace) { fence = nil }
+            } else { fence = run }
+        }
+        return fence != nil
     }
 }
