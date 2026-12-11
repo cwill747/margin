@@ -2,7 +2,7 @@ import SwiftUI
 
 @main struct MarginApp: App {
     @AppStorage("readingPalette") private var palette: ReadingPalette = .system
-    @State private var workspace = Workspace()
+    @State private var workspace = Workspace.shared
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--verify-keychain") {

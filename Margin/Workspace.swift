@@ -7,6 +7,7 @@ struct LocalDraft: Codable, Equatable {
 }
 
 @MainActor @Observable final class Workspace {
+    static let shared = Workspace()
     private let networkPolicy = NetworkPolicy()
     private(set) var api: OutlineAPI?
     var workOffline = UserDefaults.standard.bool(forKey: "workOffline") {
